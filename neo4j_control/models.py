@@ -31,6 +31,10 @@ class Neo4jInstance:
     status: InstanceStatus = "defined"
     last_error: str | None = None
     password_env: str = "NEO4J_AUTH"  # password lives in compose/.env, not registry
+    source_dump: str | None = None
+    last_verified_at: str | None = None
+    node_count: int | None = None
+    relationship_count: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -47,6 +51,14 @@ class Neo4jInstance:
             status=data.get("status", "defined"),
             last_error=data.get("last_error"),
             password_env=data.get("password_env", "NEO4J_AUTH"),
+            source_dump=data.get("source_dump"),
+            last_verified_at=data.get("last_verified_at"),
+            node_count=int(data["node_count"]) if data.get("node_count") is not None else None,
+            relationship_count=(
+                int(data["relationship_count"])
+                if data.get("relationship_count") is not None
+                else None
+            ),
         )
 
     @property

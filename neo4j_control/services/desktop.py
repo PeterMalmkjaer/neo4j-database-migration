@@ -259,6 +259,7 @@ def _name_from_meta(dbms_dir: Path, fallback_id: str) -> tuple[str, str | None]:
     version = None
     name = fallback_id
     meta_files = [
+        dbms_dir / "relate.dbms.json",
         dbms_dir / ".installation",
         dbms_dir / "installation.json",
         dbms_dir / "meta.json",

@@ -19,12 +19,18 @@ services:
       - neo4j_logs:/logs
       - neo4j_import:/var/lib/neo4j/import
       - neo4j_plugins:/plugins
+    networks:
+      - neo4j_net
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 30s
+
+networks:
+  neo4j_net:
+    driver: bridge
 
 volumes:
   neo4j_data:

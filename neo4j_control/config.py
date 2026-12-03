@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +13,29 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 load_dotenv(PROJECT_ROOT / ".env")
+
+# Verified against Docker Hub library/neo4j (amd64 + arm64 community images).
+# Note: neo4j:5.24.0 does not exist on Docker Hub (404); 5.24.2-community is the
+# matching 5.24 patch tag (same block-block-1.1 store format as Desktop 5.24.0).
+NEO4J_IMAGE_PRESETS: tuple[tuple[str, str], ...] = (
+    ("neo4j:2025.11.2-community", "2025.11.2 Community (matches Desktop 2025.11.2)"),
+    ("neo4j:2025.08.0-community", "2025.08.0 Community (matches Desktop 2025.08.0)"),
+    ("neo4j:5.26.0-community", "5.26.0 Community (5.26 LTS)"),
+    ("neo4j:5.24.2-community", "5.24.2 Community (matches Desktop 5.24.0; 5.24.0 not on Hub)"),
+)
+
+_IMAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,199}$")
+
+
+def validate_neo4j_image(image: str) -> str:
+    """Validate a Docker image reference so it is safe to write into stack .env."""
+    cleaned = image.strip()
+    if not cleaned or not _IMAGE_RE.match(cleaned) or ".." in cleaned:
+        raise ValueError(
+            "Invalid Docker image tag. Use a reference like 'neo4j:2025.11.2-community' "
+            "(letters, digits, '.', '_', '-', '/', ':')."
+        )
+    return cleaned
 
 
 def _path(env_key: str, default: str) -> Path:
@@ -28,6 +52,7 @@ class Settings:
     data_dir: Path
     logs_dir: Path
     stacks_dir: Path
+    dumps_dir: Path
     registry_path: Path
     neo4j_image: str
     default_password: str
@@ -49,13 +74,15 @@ def get_settings() -> Settings:
     data_dir = _path("NEO4J_CONTROL_DATA_DIR", "data")
     logs_dir = _path("NEO4J_CONTROL_LOGS_DIR", "logs")
     stacks_dir = _path("NEO4J_CONTROL_STACKS_DIR", "data/stacks")
+    dumps_dir = _path("NEO4J_CONTROL_DUMPS_DIR", "dumps")
     return Settings(
         project_root=PROJECT_ROOT,
         data_dir=data_dir,
         logs_dir=logs_dir,
         stacks_dir=stacks_dir,
+        dumps_dir=dumps_dir,
         registry_path=data_dir / "instances.json",
-        neo4j_image=os.getenv("NEO4J_IMAGE", "neo4j:5.26.0"),
+        neo4j_image=os.getenv("NEO4J_IMAGE", "neo4j:2025.11.2-community"),
         default_password=os.getenv("NEO4J_DEFAULT_PASSWORD", "changeme-local-only"),
         bolt_port_base=int(os.getenv("NEO4J_BOLT_PORT_BASE", "7687")),
         http_port_base=int(os.getenv("NEO4J_HTTP_PORT_BASE", "7474")),
@@ -69,4 +96,5 @@ def ensure_runtime_dirs(settings: Settings | None = None) -> Settings:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     settings.logs_dir.mkdir(parents=True, exist_ok=True)
     settings.stacks_dir.mkdir(parents=True, exist_ok=True)
+    settings.dumps_dir.mkdir(parents=True, exist_ok=True)
     return settings

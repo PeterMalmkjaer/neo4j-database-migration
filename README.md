@@ -6,7 +6,7 @@ Local **Streamlit + Python** app to create, start, stop, and delete isolated **N
 
 > **Note:** An earlier Next.js / Origin slice on branch `cursor/neo4j-control-phase0-1-84bb` is **superseded**. This Streamlit app is the primary UI.
 
-Phase 0–1 covers local Docker lifecycle, logging/audit, and MCP placeholders.
+Phase 0–1 covers local Docker lifecycle, **per-stack Neo4j version selection**, **`.dump`-to-Docker import with Bolt verification**, logging/audit, and MCP placeholders.
 **Overview** lists Aura (cloud, if API keys in `.env`), Neo4j Desktop locals, and Docker (running + startable).
 
 ---
@@ -126,20 +126,35 @@ docs/
 
 Copy `.env.example` → `.env`. Important keys:
 
-- `NEO4J_IMAGE=neo4j:5.26.0` — pinned image tag
+- `NEO4J_IMAGE=neo4j:2025.11.2-community` — default image tag (selectable per stack in UI; verified Docker Hub community presets include `2025.11.2-community`, `2025.08.0-community`, `5.26.0-community`, `5.24.2-community`, plus custom tags)
+- `NEO4J_CONTROL_DUMPS_DIR=dumps` — folder scanned by **Import .dump** (gitignored)
 - `STREAMLIT_SERVER_PORT=8517`
 - `NEO4J_DEFAULT_PASSWORD` — local only; change it
 
+## Importing `.dump` files into Docker
+
+1. Place `.dump` files (exported from Neo4j Desktop or Aura Console) in `dumps/` (gitignored).
+2. Start Docker Desktop, then open **Import .dump** in the Streamlit app (or run the CLI: `python -m neo4j_control.services.dump_loader --dump dumps/<file>.dump --name <stack> --image neo4j:2025.11.2-community`).
+3. Choose the matching Neo4j Community image tag. Tiny dumps (`< 20 KB`, typically empty databases) trigger a warning and require explicit confirmation; overwriting an existing stack requires typed confirmation.
+4. Each import creates an isolated Docker Compose stack (own folder, volumes, bridge network, and Bolt/HTTP ports), loads the archive into its `neo4j` database, verifies Bolt node/relationship counts, and stops the container by default (on-demand).
+
 See [docs/SECURITY.md](docs/SECURITY.md) and [docs/OPS-LOCAL.md](docs/OPS-LOCAL.md).
+
+## Running tests
+
+```bash
+source .venv/bin/activate
+python -m unittest discover -s tests -v
+```
 
 ---
 
 ## Git remotes
 
 - **GitHub (canonical):** https://github.com/PeterMalmkjaer/neo4j-database-migration  
-- This workspace may also have Cursor `origin` — leave it alone; push with remote `github`.
+- This workspace may also have Cursor `origin` — leave it alone; push with remote `github` (or `origin` if cloned directly from GitHub).
 
-Do **not** commit `.env`, stack `.env` files, or `logs/`.
+Do **not** commit `.env`, stack `.env` files, `dumps/`, or `logs/`.
 
 ---
 

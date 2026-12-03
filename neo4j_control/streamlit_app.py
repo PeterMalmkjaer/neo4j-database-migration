@@ -19,7 +19,11 @@ import streamlit as st
 
 try:
     from neo4j_control.audit import audit, read_audit_tail
-    from neo4j_control.config import ensure_runtime_dirs, get_settings
+    from neo4j_control.config import (
+        NEO4J_IMAGE_PRESETS,
+        ensure_runtime_dirs,
+        get_settings,
+    )
     from neo4j_control.logging_setup import setup_logging
     from neo4j_control.services.aura import AuraClient
     from neo4j_control.services.desktop import (
@@ -34,6 +38,12 @@ try:
         LifecycleError,
         Neo4jDockerService,
         docker_available,
+    )
+    from neo4j_control.services.dump_loader import (
+        TINY_DUMP_BYTES,
+        DumpLoadError,
+        import_dump_to_stack,
+        scan_dumps,
     )
     from neo4j_control.services.env_file import (
         ensure_env_file,
@@ -104,6 +114,43 @@ def _docker_banner() -> None:
 
 def _refresh() -> None:
     st.session_state.pop("instances_cache", None)
+
+
+_CUSTOM_IMAGE_OPTION = "__custom__"
+
+
+def _select_neo4j_image(key_prefix: str, default_image: str | None = None) -> str:
+    """Render a Neo4j Docker image tag selector (verified presets + custom tag)."""
+    preset_tags = [tag for tag, _ in NEO4J_IMAGE_PRESETS]
+    preset_labels = {tag: f"{tag} — {desc}" for tag, desc in NEO4J_IMAGE_PRESETS}
+    options = [*preset_tags, _CUSTOM_IMAGE_OPTION]
+
+    default_val = default_image or settings.neo4j_image
+    if default_val in preset_tags:
+        default_idx = preset_tags.index(default_val)
+        custom_default = ""
+    else:
+        default_idx = len(preset_tags)
+        custom_default = default_val
+
+    choice = st.selectbox(
+        "Neo4j Docker image",
+        options=options,
+        index=default_idx,
+        format_func=lambda opt: (
+            "Custom image tag…" if opt == _CUSTOM_IMAGE_OPTION else preset_labels[opt]
+        ),
+        key=f"{key_prefix}-image-preset",
+        help="Match the Neo4j version of your Desktop DBMS or .dump archive.",
+    )
+    if choice == _CUSTOM_IMAGE_OPTION:
+        return st.text_input(
+            "Custom Neo4j image tag",
+            value=custom_default or settings.neo4j_image,
+            placeholder="neo4j:2025.11.2-community",
+            key=f"{key_prefix}-image-custom",
+        ).strip()
+    return choice
 
 
 def page_overview() -> None:
@@ -291,6 +338,13 @@ def page_instances() -> None:
                 with c1:
                     st.subheader(inst.name)
                     st.write(f"Status: `{inst.status}`")
+                    if inst.source_dump:
+                        st.caption(f"Dump: `{inst.source_dump}`")
+                    if inst.node_count is not None or inst.relationship_count is not None:
+                        st.caption(
+                            f"Verified: {inst.node_count or 0:,} nodes · "
+                            f"{inst.relationship_count or 0:,} rels"
+                        )
                     if inst.last_error:
                         st.caption(f"Last error: {inst.last_error}")
                 with c2:
@@ -318,7 +372,23 @@ def page_instances() -> None:
                             except (DockerUnavailableError, LifecycleError, RegistryError) as exc:
                                 st.error(str(exc))
                     with b3:
-                        st.write("")  # spacer for alignment
+                        if st.button(
+                            "Verify",
+                            key=f"verify-{inst.name}",
+                            use_container_width=True,
+                            disabled=inst.status != "running",
+                            help="Check Bolt and count nodes/relationships",
+                        ):
+                            try:
+                                with st.spinner(f"Verifying Bolt for {inst.name}…"):
+                                    res = svc.verify_bolt(inst.name, timeout_s=30.0)
+                                if res.ok:
+                                    st.success(res.message)
+                                    st.rerun()
+                                else:
+                                    st.error(res.message)
+                            except (DockerUnavailableError, LifecycleError, RegistryError) as exc:
+                                st.error(str(exc))
 
                 with st.expander(f"Delete `{inst.name}` (typed confirm)", expanded=False):
                     st.error(
@@ -354,6 +424,7 @@ def page_instances() -> None:
 
     st.divider()
     st.subheader("Create local instance")
+    create_image = _select_neo4j_image("create-stack", default_image=settings.neo4j_image)
     with st.form("create_form", clear_on_submit=True):
         name = st.text_input("Name", placeholder="demo-local", help="lowercase, hyphens ok")
         password = st.text_input(
@@ -367,9 +438,15 @@ def page_instances() -> None:
         if submitted:
             try:
                 with st.spinner("Creating…"):
-                    inst = svc.create(name, password=password or None, start=start_now)
+                    inst = svc.create(
+                        name,
+                        password=password or None,
+                        image=create_image,
+                        start=start_now,
+                    )
                 st.success(
-                    f"Created **{inst.name}** · Bolt `{inst.bolt_uri}` · status `{inst.status}`"
+                    f"Created **{inst.name}** · Image `{inst.image}` · "
+                    f"Bolt `{inst.bolt_uri}` · status `{inst.status}`"
                 )
                 st.rerun()
             except (LifecycleError, RegistryError, DockerUnavailableError) as exc:
@@ -377,6 +454,173 @@ def page_instances() -> None:
             except Exception as exc:  # noqa: BLE001
                 logger.exception("create failed")
                 st.error(str(exc))
+
+
+def page_import_dump() -> None:
+    st.title("Import .dump into Docker")
+    st.caption(
+        f"Scan `{settings.dumps_dir}`, create an isolated Neo4j Community Docker stack "
+        "(own folder, volumes, bridge network, and Bolt/HTTP ports), and load the `.dump` "
+        "into its `neo4j` database."
+    )
+    _docker_banner()
+
+    if st.button("Rescan dumps/", type="secondary"):
+        st.rerun()
+
+    dumps = scan_dumps(settings.dumps_dir)
+    if not dumps:
+        st.info(
+            f"No `.dump` files found in `{settings.dumps_dir}`. "
+            "Export a database with `neo4j-admin database dump` or from Aura Console "
+            "and place the `.dump` file in `dumps/`."
+        )
+        return
+
+    rows = [
+        {
+            "file": d.filename,
+            "size": d.size_human,
+            "inferred_db": d.inferred_db_name,
+            "suggested_stack": d.suggested_stack_name,
+            "status": "WARNING: tiny (<20 KB)" if d.is_tiny else ("OK" if d.magic_ok else "Check header"),
+            "modified_utc": d.modified_at[:19].replace("T", " "),
+        }
+        for d in dumps
+    ]
+    st.dataframe(rows, use_container_width=True, hide_index=True)
+
+    st.divider()
+    by_name = {d.filename: d for d in dumps}
+    selected_file = st.selectbox(
+        "Select .dump archive",
+        options=[d.filename for d in dumps],
+        format_func=lambda fn: (
+            f"{fn} ({by_name[fn].size_human}"
+            f"{' — TINY <20 KB' if by_name[fn].is_tiny else ''})"
+        ),
+        key="import-dump-file",
+    )
+    dump_info = by_name[selected_file]
+
+    if dump_info.warning:
+        st.warning(dump_info.warning)
+
+    allow_tiny = True
+    if dump_info.is_tiny:
+        allow_tiny = st.checkbox(
+            f"I understand `{dump_info.filename}` is smaller than {TINY_DUMP_BYTES // 1024} KB "
+            "and may represent an empty database; load it anyway.",
+            value=False,
+            key=f"import-allow-tiny-{dump_info.filename}",
+        )
+
+    c1, c2 = st.columns(2)
+    with c1:
+        stack_name = st.text_input(
+            "Target stack name",
+            value=dump_info.suggested_stack_name,
+            key=f"import-stack-name-{dump_info.filename}",
+            help="Lowercase letters, digits, hyphens (2–48 chars). One isolated stack per DB.",
+        ).strip().lower()
+    with c2:
+        selected_image = _select_neo4j_image(
+            "import-dump",
+            default_image=NEO4J_IMAGE_PRESETS[0][0],
+        )
+
+    password = st.text_input(
+        "Neo4j password (min 8 chars)",
+        type="password",
+        value=settings.default_password,
+        key="import-dump-password",
+        help="Stored only in the stack's gitignored .env file.",
+    )
+
+    o1, o2 = st.columns(2)
+    with o1:
+        verify_bolt = st.checkbox(
+            "Start briefly & verify Bolt (node/relationship count)",
+            value=True,
+            key="import-verify-bolt",
+        )
+    with o2:
+        stop_after = st.checkbox(
+            "Stop container after verification (on-demand)",
+            value=True,
+            disabled=not verify_bolt,
+            key="import-stop-after",
+        )
+
+    existing_reg = svc.registry.get(stack_name) if stack_name else None
+    existing_dir = (settings.stacks_dir / stack_name).exists() if stack_name else False
+    stack_exists = existing_reg is not None or existing_dir
+
+    overwrite = False
+    confirm_overwrite = ""
+    if stack_exists:
+        st.error(
+            f"Stack `{stack_name}` already exists. Importing into the same name will "
+            "**destroy its current Docker volumes and data** before loading the dump."
+        )
+        overwrite = st.checkbox(
+            f"Overwrite existing stack `{stack_name}`",
+            value=False,
+            key=f"import-overwrite-{stack_name}",
+        )
+        confirm_overwrite = st.text_input(
+            f"Type `{stack_name}` to confirm overwrite",
+            value="",
+            placeholder=stack_name,
+            disabled=not overwrite,
+            key=f"import-overwrite-confirm-{stack_name}",
+        )
+
+    docker_ok, _ = docker_available()
+    can_submit = (
+        bool(stack_name)
+        and docker_ok
+        and allow_tiny
+        and (not stack_exists or (overwrite and confirm_overwrite.strip() == stack_name))
+    )
+
+    if st.button("Import .dump into Docker stack", type="primary", disabled=not can_submit):
+        try:
+            with st.spinner(f"Importing `{dump_info.filename}` into `{stack_name}`…"):
+                res = import_dump_to_stack(
+                    svc,
+                    dump_info.path,
+                    stack_name,
+                    image=selected_image,
+                    password=password or None,
+                    overwrite=overwrite,
+                    confirm_overwrite_name=confirm_overwrite,
+                    allow_tiny=allow_tiny,
+                    verify_bolt=verify_bolt,
+                    stop_after_verify=stop_after,
+                )
+            st.success(
+                f"Imported **{res.dump_filename}** into **{res.instance.name}** "
+                f"(`{res.instance.image}`) · Bolt `{res.instance.bolt_uri}` · "
+                f"HTTP `{res.instance.http_uri}` · status `{res.instance.status}`"
+            )
+            if res.verification:
+                st.info(
+                    f"{res.verification.message}"
+                    + (
+                        f" · Labels: {', '.join(res.verification.labels)}"
+                        if res.verification.labels
+                        else ""
+                    )
+                )
+            with st.expander("Import steps", expanded=False):
+                for step in res.steps:
+                    st.write(f"- {step}")
+        except (DumpLoadError, DockerUnavailableError, LifecycleError, RegistryError) as exc:
+            st.error(str(exc))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("dump import failed")
+            st.error(str(exc))
 
 
 def page_settings() -> None:
@@ -594,6 +838,7 @@ def main() -> None:
             [
                 "Overview",
                 "Docker lifecycle",
+                "Import .dump",
                 "Aura sync",
                 "Settings",
                 "MCP activate",
@@ -611,6 +856,8 @@ def main() -> None:
         page_overview()
     elif page == "Docker lifecycle":
         page_instances()
+    elif page == "Import .dump":
+        page_import_dump()
     elif page == "Aura sync":
         page_aura()
     elif page == "Settings":

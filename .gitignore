@@ -30,6 +30,8 @@ logs/
 data/instances.json
 data/instances.json.tmp
 data/stacks/
+dumps/
+*.dump
 *.log
 
 # OS
