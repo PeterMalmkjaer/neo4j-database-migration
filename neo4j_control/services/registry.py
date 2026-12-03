@@ -10,6 +10,7 @@ from typing import Iterable
 
 from neo4j_control.config import Settings, ensure_runtime_dirs
 from neo4j_control.models import Neo4jInstance
+from neo4j_control.services.bolt import tcp_open
 
 _lock = threading.Lock()
 _NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,47}$")
@@ -107,7 +108,12 @@ class InstanceRegistry:
         bolt = self.settings.bolt_port_base
         http = self.settings.http_port_base
         # Keep HTTP = bolt - 213 typical pairing (7687/7474); step by 10
-        while bolt in used or http in used:
+        while (
+            bolt in used
+            or http in used
+            or tcp_open("127.0.0.1", bolt)
+            or tcp_open("127.0.0.1", http)
+        ):
             bolt += 10
             http += 10
         return bolt, http

@@ -103,7 +103,19 @@ def run_compose(
     *args: str,
     timeout: float = 180.0,
 ) -> subprocess.CompletedProcess[str]:
-    cmd = ["docker", "compose", "-f", str(stack_dir / "docker-compose.yml"), *args]
+    env_file = stack_dir / ".env"
+    compose_file = stack_dir / "docker-compose.yml"
+    cmd = [
+        "docker",
+        "compose",
+        "--project-directory",
+        str(stack_dir),
+        "--env-file",
+        str(env_file),
+        "-f",
+        str(compose_file),
+        *args,
+    ]
     log.info("compose %s cwd=%s", " ".join(args), stack_dir)
     try:
         return subprocess.run(
@@ -113,12 +125,29 @@ def run_compose(
             text=True,
             timeout=timeout,
             check=False,
-            env={**os.environ},
+            env=_compose_subprocess_env(),
         )
     except FileNotFoundError as exc:
         raise DockerUnavailableError("docker not found on PATH") from exc
     except subprocess.TimeoutExpired as exc:
         raise LifecycleError(f"docker compose timed out: {' '.join(args)}") from exc
+
+
+_COMPOSE_ENV_BLOCKLIST = frozenset(
+    {
+        "NEO4J_IMAGE",
+        "NEO4J_AUTH",
+        "NEO4J_BOLT_PORT",
+        "NEO4J_HTTP_PORT",
+        "NEO4J_ACCEPT_LICENSE_AGREEMENT",
+        "COMPOSE_PROJECT_NAME",
+    }
+)
+
+
+def _compose_subprocess_env() -> dict[str, str]:
+    """Avoid project-root .env vars overriding per-stack ``--env-file`` values."""
+    return {k: v for k, v in os.environ.items() if k not in _COMPOSE_ENV_BLOCKLIST}
 
 
 _run_compose = run_compose
@@ -194,12 +223,14 @@ class Neo4jDockerService:
         stack.mkdir(parents=True, exist_ok=False)
         template = _template_path(self.settings).read_text(encoding="utf-8")
         (stack / "docker-compose.yml").write_text(template, encoding="utf-8")
+        license_flag = "yes" if "enterprise" in resolved_image.lower() else "no"
         env_body = (
             f"COMPOSE_PROJECT_NAME=neo4j-{name}\n"
             f"NEO4J_IMAGE={resolved_image}\n"
             f"NEO4J_BOLT_PORT={bolt}\n"
             f"NEO4J_HTTP_PORT={http}\n"
             f"NEO4J_AUTH=neo4j/{password}\n"
+            f"NEO4J_ACCEPT_LICENSE_AGREEMENT={license_flag}\n"
         )
         (stack / ".env").write_text(env_body, encoding="utf-8")
         (stack / ".gitignore").write_text(".env\n", encoding="utf-8")

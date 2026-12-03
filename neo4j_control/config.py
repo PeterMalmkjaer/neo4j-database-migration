@@ -18,8 +18,10 @@ load_dotenv(PROJECT_ROOT / ".env")
 # Note: neo4j:5.24.0 does not exist on Docker Hub (404); 5.24.2-community is the
 # matching 5.24 patch tag (same block-block-1.1 store format as Desktop 5.24.0).
 NEO4J_IMAGE_PRESETS: tuple[tuple[str, str], ...] = (
-    ("neo4j:2025.11.2-community", "2025.11.2 Community (matches Desktop 2025.11.2)"),
-    ("neo4j:2025.08.0-community", "2025.08.0 Community (matches Desktop 2025.08.0)"),
+    ("neo4j:2025.11.2-community", "2025.11.2 Community (empty/fresh DBs only)"),
+    ("neo4j:2025.11.2-enterprise", "2025.11.2 Enterprise (loads Desktop/Aura dumps; license eval/dev)"),
+    ("neo4j:2025.08.0-community", "2025.08.0 Community (empty/fresh DBs only)"),
+    ("neo4j:2025.08.0-enterprise", "2025.08.0 Enterprise (loads Desktop/Aura dumps; license eval/dev)"),
     ("neo4j:5.26.0-community", "5.26.0 Community (5.26 LTS)"),
     ("neo4j:5.24.2-community", "5.24.2 Community (matches Desktop 5.24.0; 5.24.0 not on Hub)"),
 )
