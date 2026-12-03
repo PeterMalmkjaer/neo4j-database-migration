@@ -48,6 +48,9 @@ _NEO4J_DUMP_MAGICS = (
     b"DZV1",  # Neo4j 5.x / 2025.x ZSTD dump archive (DumpFormatV1)
     b"\x1f\x8b",  # Legacy gzip dump archive
 )
+_NEO4J_BACKUP_MAGICS = (
+    b"BZV2",  # Neo4j full backup artifact (Aura / backup command)
+)
 _TS_SUFFIX_RE = re.compile(r"-\d{4}-\d{2}-\d{2}(?:[T_]\d{2}-\d{2}-\d{2})?$")
 _NON_SLUG_RE = re.compile(r"[^a-z0-9-]+")
 
@@ -66,6 +69,7 @@ class DumpInfo:
     magic_ok: bool
     inferred_db_name: str
     suggested_stack_name: str
+    archive_kind: str  # "dump" | "backup" | "unknown"
     warning: str | None = None
 
     @property
@@ -93,8 +97,11 @@ class DumpImportResult:
 
 def infer_db_name(filename: str) -> str:
     stem = Path(filename).name
-    if stem.lower().endswith(".dump"):
+    lower = stem.lower()
+    if lower.endswith(".dump"):
         stem = stem[:-5]
+    elif lower.endswith(".backup"):
+        stem = stem[:-7]
     stripped = _TS_SUFFIX_RE.sub("", stem)
     return stripped or stem or "neo4j"
 
@@ -111,13 +118,28 @@ def suggest_stack_name(filename: str) -> str:
     return slug
 
 
-def _has_valid_dump_magic(path: Path) -> bool:
+def _read_archive_header(path: Path) -> bytes:
     try:
         with path.open("rb") as fh:
-            header = fh.read(4)
+            return fh.read(4)
     except OSError:
-        return False
-    return any(header.startswith(magic) for magic in _NEO4J_DUMP_MAGICS)
+        return b""
+
+
+def _archive_kind(path: Path) -> str:
+    header = _read_archive_header(path)
+    if any(header.startswith(magic) for magic in _NEO4J_DUMP_MAGICS):
+        return "dump"
+    if any(header.startswith(magic) for magic in _NEO4J_BACKUP_MAGICS):
+        return "backup"
+    return "unknown"
+
+
+def _has_valid_archive_magic(path: Path) -> bool:
+    return _archive_kind(path) != "unknown"
+
+
+_has_valid_dump_magic = _has_valid_archive_magic
 
 
 def inspect_dump(path: Path) -> DumpInfo:
@@ -128,7 +150,8 @@ def inspect_dump(path: Path) -> DumpInfo:
     size = stat.st_size
     modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
     is_tiny = size < TINY_DUMP_BYTES
-    magic_ok = _has_valid_dump_magic(path)
+    kind = _archive_kind(path)
+    magic_ok = kind != "unknown"
     inferred = infer_db_name(path.name)
     suggested = suggest_stack_name(path.name)
 
@@ -140,7 +163,7 @@ def inspect_dump(path: Path) -> DumpInfo:
         )
     if not magic_ok:
         warnings.append(
-            "Unrecognized dump header (expected Neo4j DZV1 ZSTD or gzip archive)."
+            "Unrecognized archive header (expected Neo4j DZV1 dump, gzip dump, or BZV2 backup)."
         )
     return DumpInfo(
         path=path,
@@ -151,6 +174,7 @@ def inspect_dump(path: Path) -> DumpInfo:
         magic_ok=magic_ok,
         inferred_db_name=inferred,
         suggested_stack_name=suggested,
+        archive_kind=kind,
         warning=" ".join(warnings) if warnings else None,
     )
 
@@ -161,7 +185,8 @@ def scan_dumps(dumps_dir: Path) -> list[DumpInfo]:
         return []
     found: list[DumpInfo] = []
     for child in sorted(dumps_dir.iterdir()):
-        if not child.is_file() or not child.name.lower().endswith(".dump"):
+        suffix = child.suffix.lower()
+        if not child.is_file() or suffix not in (".dump", ".backup"):
             continue
         try:
             found.append(inspect_dump(child))
@@ -182,7 +207,9 @@ def stage_dump_for_neo4j_load(dump_path: Path, staging_dir: Path) -> Path:
         shutil.rmtree(staging_dir)
     staging_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(staging_dir, 0o755)
-    target = staging_dir / "neo4j.dump"
+    kind = _archive_kind(dump_path)
+    target_name = "neo4j.backup" if kind == "backup" else "neo4j.dump"
+    target = staging_dir / target_name
     shutil.copy2(dump_path, target)
     os.chmod(target, 0o644)
     return target
@@ -232,6 +259,14 @@ def import_dump_to_stack(
             raise DumpLoadError(
                 f"Stack '{stack_name}' already exists. Overwriting requires explicit "
                 f"confirmation (overwrite=True and typing '{stack_name}')."
+            )
+        if (
+            existing_reg is not None
+            and (existing_reg.node_count or 0) > 0
+        ):
+            raise DumpLoadError(
+                f"Refusing to overwrite stack '{stack_name}' that already has "
+                f"{existing_reg.node_count:,} nodes loaded (use a new stack name)."
             )
 
     ok, detail = docker_available()
@@ -288,8 +323,11 @@ def import_dump_to_stack(
     staging_dir = stack_dir / ".load_staging"
 
     try:
-        _step(f"Staging '{info.filename}' ({info.size_human}) as /dumps/neo4j.dump")
-        stage_dump_for_neo4j_load(info.path, staging_dir)
+        staged = stage_dump_for_neo4j_load(info.path, staging_dir)
+        _step(
+            f"Staging '{info.filename}' ({info.size_human}, {info.archive_kind}) "
+            f"as /dumps/{staged.name}"
+        )
 
         _step("Running neo4j-admin database load neo4j --from-path=/dumps --overwrite-destination=true")
         proc = run_compose(

@@ -19,7 +19,8 @@ load_dotenv(PROJECT_ROOT / ".env")
 # matching 5.24 patch tag (same block-block-1.1 store format as Desktop 5.24.0).
 NEO4J_IMAGE_PRESETS: tuple[tuple[str, str], ...] = (
     ("neo4j:2025.11.2-community", "2025.11.2 Community (empty/fresh DBs only)"),
-    ("neo4j:2025.11.2-enterprise", "2025.11.2 Enterprise (loads Desktop/Aura dumps; license eval/dev)"),
+    ("neo4j:2026.10.2-enterprise", "2026.10.2 Enterprise (Aura full backups; license eval/dev)"),
+    ("neo4j:2025.11.2-enterprise", "2025.11.2 Enterprise (loads Desktop block dumps; license eval/dev)"),
     ("neo4j:2025.08.0-community", "2025.08.0 Community (empty/fresh DBs only)"),
     ("neo4j:2025.08.0-enterprise", "2025.08.0 Enterprise (loads Desktop/Aura dumps; license eval/dev)"),
     ("neo4j:5.26.0-community", "5.26.0 Community (5.26 LTS)"),

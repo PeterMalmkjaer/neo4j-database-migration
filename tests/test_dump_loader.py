@@ -116,7 +116,7 @@ class TestDumpInspectionAndStaging(unittest.TestCase):
             info = inspect_dump(bad)
             self.assertFalse(info.is_tiny)
             self.assertFalse(info.magic_ok)
-            self.assertIn("Unrecognized dump header", info.warning or "")
+            self.assertIn("Unrecognized archive header", info.warning or "")
 
     def test_stage_dump_maps_to_neo4j_dump_and_preserves_original(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
