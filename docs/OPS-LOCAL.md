@@ -19,7 +19,7 @@ Without Docker you can still **create**, **list**, and **delete definitions** (c
 ## Create an instance
 
 1. Open the Streamlit **Docker lifecycle** page.
-2. Choose a **Neo4j Docker image** preset (verified Docker Hub community tags: `neo4j:2025.11.2-community`, `neo4j:2025.08.0-community`, `neo4j:5.26.0-community`, `neo4j:5.24.2-community`) or enter a custom tag.
+2. Choose a **Neo4j Docker image** preset. **Desktop/Aura block-format dumps require an `*-enterprise` image** with `NEO4J_ACCEPT_LICENSE_AGREEMENT=yes` (set automatically for enterprise tags). Community tags are fine for fresh empty stacks only.
 3. Enter a name (`demo-local`) and password (≥ 8 chars).
 4. Optionally check **Start after create**.
 5. Confirm the new row shows Bolt/HTTP ports, image tag, and status `defined` or `running`.
@@ -38,7 +38,8 @@ Neo4j Community Edition hosts a single user database named `neo4j` per container
 2. Ensure **Docker Desktop** is running.
 3. Open **Import .dump** in Streamlit (or use the CLI below):
    - Review the scanned `dumps/` table. Dumps smaller than **20 KB** are flagged as likely empty / Bloom-only and require an explicit confirmation checkbox.
-   - Pick the target stack name and the matching Neo4j image tag (e.g., `neo4j:2025.11.2-community` for a 2025.11.2 dump, `neo4j:2025.08.0-community` for 2025.08.0, `neo4j:5.24.2-community` for 5.24.0).
+   - Pick the target stack name and a matching Neo4j image tag (e.g., `neo4j:2025.11.2-enterprise` for a 2025.11.2 Desktop dump, `neo4j:2025.08.0-enterprise` for 2025.08.0).
+   - Keep `NEO4J_IMAGE` in the **project** `.env` unset or aligned with your intent — compose for each stack reads only that stack's `data/stacks/<name>/.env` (parent `NEO4J_IMAGE` is ignored).
    - If the stack name already exists, overwriting requires both checking overwrite and typing the exact stack name.
    - The loader stages a read-only copy as `/dumps/neo4j.dump` (never modifying the original file in `dumps/`) and runs `neo4j-admin database load neo4j --from-path=/dumps --overwrite-destination=true`.
    - With **Verify Bolt** enabled (default), the stack starts briefly, counts nodes/relationships + labels via Bolt, records them in `data/instances.json`, and stops cleanly (on-demand).
@@ -50,7 +51,7 @@ source .venv/bin/activate
 python -m neo4j_control.services.dump_loader \
   --dump dumps/videnregnskaber-2026-10-20T15-39-40.dump \
   --name videnregnskaber \
-  --image neo4j:2025.11.2-community
+  --image neo4j:2025.11.2-enterprise
 ```
 
 ## Start / stop / verify
