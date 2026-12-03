@@ -51,8 +51,20 @@ try:
         mask_secret,
         upsert_env_values,
     )
+    from neo4j_control.services.backup import (
+        BackupError,
+        create_offline_backup,
+        list_backups,
+        restore_stack_from_backup,
+    )
     from neo4j_control.services.mcp import McpActivator
     from neo4j_control.services.registry import RegistryError
+    from neo4j_control.services.stack_policy import (
+        DEFAULT_RETENTION_MIN,
+        StackControl,
+        load_stack_control,
+        save_stack_control,
+    )
 except ModuleNotFoundError as exc:
     if getattr(exc, "name", "") == "neo4j_control" or "neo4j_control" in str(exc):
         raise ModuleNotFoundError(
@@ -351,6 +363,38 @@ def page_instances() -> None:
                     st.write(f"Bolt: `{inst.bolt_uri}`")
                     st.write(f"HTTP: `{inst.http_uri}`")
                     st.caption(f"Image: `{inst.image}`")
+                ctrl = load_stack_control(inst)
+                with st.expander("MCP write & backup retention", expanded=False):
+                    write_on = st.checkbox(
+                        "Allow write-cypher via neo4j-ondemand",
+                        value=ctrl.mcp_write_enabled,
+                        key=f"mcp-write-{inst.name}",
+                        help="When enabled, first write in a gateway session triggers an offline backup.",
+                    )
+                    retention = st.number_input(
+                        "Minimum backups to keep",
+                        min_value=10,
+                        value=max(10, ctrl.backup_retention_min),
+                        step=1,
+                        key=f"retention-{inst.name}",
+                    )
+                    if st.button("Save stack policy", key=f"save-policy-{inst.name}"):
+                        new_ctrl = StackControl(
+                            mcp_write_enabled=write_on,
+                            database=ctrl.database,
+                            backup_retention_min=int(retention),
+                        )
+                        save_stack_control(inst, new_ctrl)
+                        audit(
+                            "stack.policy",
+                            instance=inst.name,
+                            result="ok",
+                            detail=new_ctrl.to_dict(),
+                            settings=settings,
+                        )
+                        st.success("Saved stack.control.json")
+                        st.rerun()
+
                 with c3:
                     b1, b2, b3 = st.columns(3)
                     with b1:
@@ -784,6 +828,75 @@ def page_aura() -> None:
         )
 
 
+def page_backups() -> None:
+    st.title("Backups")
+    st.caption(
+        f"Offline `.dump` files under `{settings.project_root / 'backups'}`. "
+        "Restore requires typing the stack name. A pre-restore backup is taken automatically."
+    )
+    instances = svc.registry.list()
+    if not instances:
+        st.info("No stacks registered.")
+        return
+    stack_name = st.selectbox("Stack", options=[i.name for i in instances])
+    inst = svc.registry.get(stack_name)
+    if not inst:
+        return
+    ctrl = load_stack_control(inst)
+    st.write(
+        f"Retention: keep at least **{ctrl.backup_retention_min}** dumps "
+        f"(minimum {DEFAULT_RETENTION_MIN})."
+    )
+
+    if st.button("Create backup now", type="primary"):
+        try:
+            with st.spinner(f"Stopping, dumping, restarting {stack_name}…"):
+                rec = create_offline_backup(stack_name, reason="manual", trigger="streamlit")
+            st.success(f"Wrote `{rec.filename}` ({rec.size_bytes:,} B)")
+            st.code(f"sha256: {rec.sha256}")
+            audit("backup.manual", instance=stack_name, result="ok", settings=settings)
+            st.rerun()
+        except (BackupError, DockerUnavailableError, LifecycleError, RegistryError) as exc:
+            st.error(str(exc))
+
+    records = list_backups(settings, stack_name)
+    if not records:
+        st.info("No backups yet for this stack.")
+        return
+    rows = [
+        {
+            "file": r.filename,
+            "created": r.created_at,
+            "size": f"{r.size_bytes:,}",
+            "sha256": (r.sha256[:16] + "…") if r.sha256 else "—",
+            "reason": r.reason,
+        }
+        for r in records
+    ]
+    st.dataframe(rows, use_container_width=True, hide_index=True)
+
+    choice = st.selectbox("Restore from", options=[r.filename for r in records])
+    selected = next(r for r in records if r.filename == choice)
+    confirm = st.text_input("Type stack name to confirm restore", placeholder=stack_name)
+    if st.button(
+        "Restore selected backup",
+        type="primary",
+        disabled=confirm.strip() != stack_name,
+    ):
+        try:
+            with st.spinner("Pre-restore backup, then load dump…"):
+                restore_stack_from_backup(
+                    stack_name,
+                    Path(selected.path),
+                    confirm_name=confirm,
+                    settings=settings,
+                )
+            st.success(f"Restored from {choice}")
+            st.rerun()
+        except (BackupError, DumpLoadError, DockerUnavailableError, LifecycleError) as exc:
+            st.error(str(exc))
+
+
 def page_mcp() -> None:
     st.title("MCP on demand")
     st.caption(
@@ -846,6 +959,7 @@ def main() -> None:
                 "Aura sync",
                 "Settings",
                 "MCP on demand",
+                "Backups",
                 "Logs & audit",
             ],
             label_visibility="collapsed",
@@ -868,6 +982,8 @@ def main() -> None:
         page_settings()
     elif page == "MCP on demand":
         page_mcp()
+    elif page == "Backups":
+        page_backups()
     else:
         page_logs()
 

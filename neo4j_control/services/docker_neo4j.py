@@ -19,6 +19,8 @@ from neo4j_control.services.bolt import (
     verify_database_counts,
 )
 from neo4j_control.services.registry import InstanceRegistry, RegistryError, validate_name
+from neo4j_control.services.stack_policy import StackControl, save_stack_control
+from neo4j_control.stack_profiles import STACK_PROFILES, StackProfile
 
 log = get_logger("neo4j_control.docker")
 
@@ -235,7 +237,7 @@ class Neo4jDockerService:
         env_path = stack / ".env"
         env_path.write_text(env_body, encoding="utf-8")
         os.chmod(env_path, 0o600)
-        (stack / ".gitignore").write_text(".env\n", encoding="utf-8")
+        (stack / ".gitignore").write_text(".env\nstack.control.json\n", encoding="utf-8")
 
         inst = Neo4jInstance(
             name=name,
@@ -244,6 +246,14 @@ class Neo4jDockerService:
             compose_dir=str(stack),
             image=resolved_image,
             status="defined",
+        )
+        prof: StackProfile = STACK_PROFILES.get(name, StackProfile())
+        save_stack_control(
+            inst,
+            StackControl(
+                mcp_write_enabled=not prof.read_only_default,
+                database=prof.database,
+            ),
         )
         self.registry.add(inst)
         audit(

@@ -21,7 +21,7 @@ dev = ["ruff>=0.6.0", "pytest>=8.0"]
 
 [project.scripts]
 neo4j-control = "neo4j_control.__main__:main"
-neo4j-ondemand = "neo4j_control.ondemand.gateway:run_gateway_stdio"
+neo4j-ondemand = "neo4j_control.ondemand.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

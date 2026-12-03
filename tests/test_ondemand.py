@@ -40,7 +40,9 @@ class OndemandUnitTests(unittest.TestCase):
         snippet = claude_config_snippet("om-papers", gateway_bin="/tmp/neo4j-ondemand")
         raw = json.dumps(snippet)
         self.assertNotIn("PASSWORD", raw)
-        self.assertIn("--read-only", raw)
+        self.assertNotIn("--read-only", raw)
+        snippet_ro = claude_config_snippet("x", gateway_bin="/tmp", mcp_write_enabled=False)
+        self.assertIn("--read-only", json.dumps(snippet_ro))
         self.assertEqual(STACK_PROFILES["videnregnskaber"].database, "videnregnskaber")
 
     def test_read_only_blocks_write(self) -> None:

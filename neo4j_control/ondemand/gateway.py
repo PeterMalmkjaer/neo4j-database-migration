@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-import signal
 import sys
 import time
 from dataclasses import dataclass, field
@@ -23,12 +22,10 @@ from neo4j_control.config import Settings, ensure_runtime_dirs, get_settings
 from neo4j_control.logging_setup import get_logger
 from neo4j_control.ondemand.leases import GatewayLease, remove_lease, write_lease
 from neo4j_control.ondemand.lifecycle import ensure_running, status_snapshot, stop_stack
-from neo4j_control.ondemand.stacks import (
-    NEO4J_MCP_BINARY,
-    WRITE_TOOL,
-    profile_for,
-)
-from neo4j_control.services.docker_neo4j import read_stack_password
+from neo4j_control.ondemand.stacks import NEO4J_MCP_BINARY, WRITE_TOOL
+from neo4j_control.services.backup import BackupError, create_offline_backup
+from neo4j_control.services.docker_neo4j import Neo4jDockerService, read_stack_password
+from neo4j_control.services.stack_policy import load_stack_control
 from neo4j_control.services.registry import RegistryError
 
 log = get_logger("neo4j_control.ondemand.gateway")
@@ -90,8 +87,10 @@ class GatewayApp:
     _child_session: ClientSession | None = field(default=None, repr=False)
     _child_cm: Any = field(default=None, repr=False)
     _auto_started: bool = field(default=False, repr=False)
+    _pre_write_backup_done: bool = field(default=False, repr=False)
     _idle_task: asyncio.Task[None] | None = field(default=None, repr=False)
     _closing: bool = field(default=False, repr=False)
+    cli_force_read_only: bool = field(default=False, repr=False)
 
     def touch_lease(self) -> None:
         self.lease.touch()
@@ -112,12 +111,12 @@ class GatewayApp:
         password = read_stack_password(stack_path)
         if not password:
             raise RuntimeError(f"Missing NEO4J_AUTH in stack .env for {self.stack}")
-        prof = profile_for(self.stack)
+        ctrl = load_stack_control(instance)
         env = {
             "NEO4J_URI": bolt_uri,
             "NEO4J_USERNAME": "neo4j",
             "NEO4J_PASSWORD": password,
-            "NEO4J_DATABASE": prof.database,
+            "NEO4J_DATABASE": ctrl.database,
             "NEO4J_TELEMETRY": "false",
             "NEO4J_READ_ONLY": "true" if self.read_only else "false",
         }
@@ -201,6 +200,44 @@ class GatewayApp:
             content=[types.TextContent(type="text", text="\n".join(lines))]
         )
 
+    async def _ensure_pre_write_backup(
+        self,
+        ctx: ServerRequestContext[Any, Any] | None,
+    ) -> None:
+        if self._pre_write_backup_done:
+            return
+
+        async def progress(msg: str) -> None:
+            if ctx is not None:
+                await ctx.session.report_progress(3, 10, msg)
+
+        await progress(f"Creating offline backup of {self.stack} before first write…")
+        await self._close_child()
+        loop = asyncio.get_event_loop()
+
+        def _run() -> None:
+            try:
+                create_offline_backup(
+                    self.stack,
+                    reason="pre_write",
+                    trigger="gateway",
+                    return_running=True,
+                    settings=self.settings,
+                )
+            except BackupError as exc:
+                raise RuntimeError(str(exc)) from exc
+
+        await loop.run_in_executor(None, _run)
+        self._pre_write_backup_done = True
+        audit(
+            "ondemand.pre_write_backup",
+            instance=self.stack,
+            result="ok",
+            detail={"trigger": "write-cypher"},
+            settings=self.settings,
+        )
+        await progress("Backup complete; continuing with write.")
+
     async def forward_tool(
         self,
         name: str,
@@ -227,6 +264,8 @@ class GatewayApp:
 
         started = time.monotonic()
         try:
+            if name == WRITE_TOOL and not self.read_only:
+                await self._ensure_pre_write_backup(ctx)
             await self.ensure_child(ctx, trigger=name)
             assert self._child_session is not None
             result = await self._child_session.call_tool(name, arguments or {})
@@ -367,13 +406,20 @@ def run_gateway_stdio(argv: list[str] | None = None) -> None:
             ).isoformat(),
         )
         write_lease(settings, lease)
+        svc = Neo4jDockerService(settings)
+        inst = svc.registry.get(args.stack)
+        if inst is None:
+            raise SystemExit(2)
+        policy = load_stack_control(inst)
+        read_only = args.read_only or not policy.mcp_write_enabled
         app = GatewayApp(
             stack=args.stack,
-            read_only=args.read_only,
+            read_only=read_only,
             idle_seconds=args.idle_minutes * 60.0,
             settings=settings,
             lease=lease,
             mcp_binary=args.neo4j_mcp,
+            cli_force_read_only=args.read_only,
         )
         app._idle_task = asyncio.create_task(app.idle_loop())
         server = build_server(app)

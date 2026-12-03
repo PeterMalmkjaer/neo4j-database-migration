@@ -12,6 +12,7 @@ from neo4j_control.config import Settings, ensure_runtime_dirs, get_settings
 from neo4j_control.ondemand.leases import pid_alive, read_leases
 from neo4j_control.ondemand.lifecycle import status_snapshot
 from neo4j_control.ondemand.stacks import claude_config_snippet
+from neo4j_control.services.stack_policy import load_stack_control
 from neo4j_control.services.registry import RegistryError
 
 
@@ -53,7 +54,15 @@ class McpActivator:
         snap = status_snapshot(stack, self.settings)
         leases = read_leases(self.settings, stack)
         pids = [lease.pid for lease in leases if pid_alive(lease.pid)]
-        snippet = claude_config_snippet(stack, gateway_bin=_gateway_binary())
+        inst = __import__("neo4j_control.services.docker_neo4j", fromlist=["Neo4jDockerService"]).Neo4jDockerService(
+            self.settings
+        ).registry.get(stack)
+        write_on = load_stack_control(inst).mcp_write_enabled if inst else False
+        snippet = claude_config_snippet(
+            stack,
+            gateway_bin=_gateway_binary(),
+            mcp_write_enabled=write_on,
+        )
         return StackGatewayView(
             stack=stack,
             bolt_uri=snap.bolt_uri,

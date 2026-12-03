@@ -1,37 +1,36 @@
-"""Known stack defaults (database name, Claude gateway flags)."""
+"""Claude gateway args (re-export stack profiles)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from neo4j_control.stack_profiles import (
+    DEFAULT_IDLE_MINUTES,
+    NEO4J_MCP_BINARY,
+    STACK_PROFILES,
+    StackProfile,
+    WRITE_TOOL,
+    profile_for,
+)
 
-DEFAULT_IDLE_MINUTES = 15
-NEO4J_MCP_BINARY = "/usr/local/bin/neo4j-mcp"
-
-WRITE_TOOL = "write-cypher"
-READ_TOOLS = frozenset({"get-schema", "read-cypher", "list-gds-procedures", "stack-status"})
-
-
-@dataclass(frozen=True)
-class StackProfile:
-    database: str = "neo4j"
-    read_only_default: bool = True
-
-
-STACK_PROFILES: dict[str, StackProfile] = {
-    "om-papers": StackProfile(database="neo4j", read_only_default=True),
-    "nordicaccointing": StackProfile(database="neo4j", read_only_default=True),
-    "videnregnskaber": StackProfile(database="videnregnskaber", read_only_default=True),
-}
+__all__ = [
+    "DEFAULT_IDLE_MINUTES",
+    "NEO4J_MCP_BINARY",
+    "STACK_PROFILES",
+    "StackProfile",
+    "WRITE_TOOL",
+    "profile_for",
+    "claude_config_snippet",
+]
 
 
-def profile_for(stack: str) -> StackProfile:
-    return STACK_PROFILES.get(stack, StackProfile())
-
-
-def claude_config_snippet(stack: str, *, gateway_bin: str, idle_minutes: int = DEFAULT_IDLE_MINUTES) -> dict:
-    prof = profile_for(stack)
+def claude_config_snippet(
+    stack: str,
+    *,
+    gateway_bin: str,
+    idle_minutes: int = DEFAULT_IDLE_MINUTES,
+    mcp_write_enabled: bool | None = None,
+) -> dict:
     args = ["--stack", stack, "--idle-minutes", str(idle_minutes)]
-    if prof.read_only_default:
+    if mcp_write_enabled is False:
         args.append("--read-only")
     return {
         stack: {

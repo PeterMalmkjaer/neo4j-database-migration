@@ -11,6 +11,7 @@ from pathlib import Path
 
 from neo4j_control.config import ensure_runtime_dirs, get_settings
 from neo4j_control.ondemand.lifecycle import ensure_running, status_snapshot, stop_stack
+from neo4j_control.services.backup import BackupError, create_offline_backup
 from neo4j_control.services.registry import RegistryError
 
 EXIT_OK = 0
@@ -108,6 +109,9 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("harden-env", help="chmod 600 all stack .env files")
 
+    p_backup = sub.add_parser("backup", help="Offline dump to backups/<stack>/")
+    p_backup.add_argument("stack")
+
     args = parser.parse_args(argv)
     if args.command == "status":
         return _cmd_status(args.stack)
@@ -117,6 +121,23 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_stop(args.stack, args.force)
     if args.command == "harden-env":
         return _cmd_harden_env()
+    if args.command == "backup":
+        try:
+            record = create_offline_backup(args.stack, reason="cli", trigger="neo4j_control.cli")
+        except Exception as exc:  # noqa: BLE001
+            print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
+            return EXIT_ERROR
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "path": record.path,
+                    "sha256": record.sha256,
+                    "size_bytes": record.size_bytes,
+                }
+            )
+        )
+        return EXIT_OK
     return EXIT_USAGE
 
 

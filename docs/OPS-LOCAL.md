@@ -95,6 +95,10 @@ Verified Docker Hub community tags (`amd64` + `arm64`):
 
 Claude uses `neo4j-ondemand` (stdio gateway) — see [MCP-ONDEMAND.md](MCP-ONDEMAND.md). Stacks start on first tool call and stop after idle timeout. Use Streamlit **MCP on demand** for status and the Claude Desktop config snippet.
 
+## Backups
+
+Offline dumps: `backups/<stack>/<timestamp>.dump` (+ `.sha256`, `manifest.jsonl`). Create or restore from Streamlit **Backups**. First `write-cypher` in a gateway session triggers an automatic backup when write is enabled in `stack.control.json`.
+
 ## Logs
 
 | File | Purpose |

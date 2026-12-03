@@ -32,6 +32,7 @@ data/instances.json.tmp
 data/runtime/
 data/stacks/
 dumps/
+backups/
 *.dump
 *.log
 

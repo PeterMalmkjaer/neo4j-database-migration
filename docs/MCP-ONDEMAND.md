@@ -4,15 +4,16 @@ Claude talks to a **stdio gateway** (`neo4j-ondemand`), not directly to `neo4j-m
 
 ## Behaviour
 
-1. Claude launches `neo4j-ondemand --stack <name> --read-only --idle-minutes 15` (no secrets in config).
+1. Claude launches `neo4j-ondemand --stack <name> [--read-only] --idle-minutes 15` (no secrets in config). Write mode is controlled per stack in `data/stacks/<name>/stack.control.json` (Streamlit **Docker lifecycle**).
 2. The gateway advertises the same tools as official `neo4j-mcp`, plus `stack-status`.
-3. On the **first** tool call (except `stack-status`), the gateway:
+3. On the **first write-cypher** in a gateway session (when write is enabled), the gateway takes an **offline backup** to `backups/<stack>/<timestamp>.dump` (stop → `neo4j-admin database dump` → restart). The write waits until backup completes. SHA-256 and `backup.create` audit entries are recorded.
+4. On the **first** tool call (except `stack-status`), the gateway:
    - runs `docker compose up -d` for that stack;
    - waits for Bolt;
    - spawns `/usr/local/bin/neo4j-mcp` with `NEO4J_*` from `data/stacks/<name>/.env` (password **only** in the child env);
    - forwards the call.
-4. After **15 minutes** without tool calls, an auto-started stack is stopped (`docker compose stop`). Manual starts from Streamlit are never auto-stopped.
-5. Audit lines go to `logs/audit.log`: `ondemand.start`, `ondemand.stop`, `ondemand.skip_stop`, `ondemand.call` (tool name only — **never** Cypher text).
+5. After **15 minutes** without tool calls, an auto-started stack is stopped (`docker compose stop`). Manual starts from Streamlit are never auto-stopped.
+6. Audit lines go to `logs/audit.log`: `ondemand.*`, `backup.create`, `backup.restore`, `stack.policy` (tool name only — **never** Cypher text).
 
 ## Claude Desktop
 
@@ -36,7 +37,10 @@ python -m neo4j_control.cli status om-papers
 python -m neo4j_control.cli ensure-running om-papers
 python -m neo4j_control.cli stop om-papers
 python -m neo4j_control.cli harden-env   # chmod 600 stack .env files
+neo4j-ondemand backup om-papers          # offline dump (same as Streamlit Backups page)
 ```
+
+Backups live under `backups/` (gitignored). Streamlit **Backups** lists, creates, and restores (typed confirm + automatic pre-restore backup). Retention keeps at least the last **10** dumps per stack (configurable per stack, minimum 10).
 
 ## Requirements
 
