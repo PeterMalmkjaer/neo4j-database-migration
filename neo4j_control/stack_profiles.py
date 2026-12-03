@@ -20,6 +20,7 @@ STACK_PROFILES: dict[str, StackProfile] = {
     "om-papers": StackProfile(database="neo4j", read_only_default=False),
     "nordicaccointing": StackProfile(database="neo4j", read_only_default=False),
     "videnregnskaber": StackProfile(database="videnregnskaber", read_only_default=False),
+    "ic-papers": StackProfile(database="neo4j", read_only_default=False),
 }
 
 

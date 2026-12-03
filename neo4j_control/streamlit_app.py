@@ -58,6 +58,15 @@ try:
         restore_stack_from_backup,
     )
     from neo4j_control.services.mcp import McpActivator
+    from neo4j_control.ic_papers.constants import IC_PAPERS_STACK
+    from neo4j_control.ic_papers.service import (
+        IngestError,
+        embed_pending,
+        ingest_mmd_text,
+        ingest_pdf_path,
+        search_chunks,
+    )
+    from neo4j_control.ic_papers.settings import load_ic_settings
     from neo4j_control.services.registry import RegistryError
     from neo4j_control.services.stack_policy import (
         DEFAULT_RETENTION_MIN,
@@ -667,6 +676,66 @@ def page_import_dump() -> None:
             st.error(str(exc))
 
 
+def page_ic_papers() -> None:
+    st.title("ic-papers library")
+    st.caption("Ingest Mathpix MMD/PDF into the ic-papers stack. Originals land in `library/ic-papers/`.")
+    inst = svc.registry.get(IC_PAPERS_STACK)
+    if not inst:
+        st.warning("Stack `ic-papers` is not registered. Create it from Docker lifecycle first.")
+        return
+    ic = load_ic_settings()
+    st.write(
+        f"OpenAI: **{'configured' if ic.openai_configured else 'missing — chunks embed as pending'}** · "
+        f"Mathpix: **{'configured' if ic.mathpix_configured else 'MMD upload only'}**"
+    )
+
+    tab_upload, tab_search, tab_embed = st.tabs(["Upload", "Search", "Embed pending"])
+    with tab_upload:
+        up_mmd = st.file_uploader("MMD / Markdown", type=["mmd", "md", "markdown"])
+        up_pdf = st.file_uploader("PDF (Mathpix API)", type=["pdf"])
+        confirm = st.checkbox("Confirm merge if duplicate DOI/title+year", value=False)
+        if st.button("Ingest", type="primary"):
+            try:
+                svc.start(IC_PAPERS_STACK, wait_bolt=True)
+                if up_pdf is not None:
+                    tmp = settings.project_root / "library" / "ic-papers" / ".upload.pdf"
+                    tmp.parent.mkdir(parents=True, exist_ok=True)
+                    tmp.write_bytes(up_pdf.getvalue())
+                    result = ingest_pdf_path(tmp, confirm_merge=confirm)
+                elif up_mmd is not None:
+                    text = up_mmd.getvalue().decode("utf-8")
+                    result = ingest_mmd_text(text, confirm_merge=confirm, source_label="streamlit")
+                else:
+                    st.error("Upload MMD or PDF.")
+                    st.stop()
+                if result.get("needs_confirmation"):
+                    st.warning(result.get("message"))
+                    st.json(result.get("match"))
+                else:
+                    st.success(f"Ingested {result.get('paper_id')} ({result.get('embed_status')})")
+            except (IngestError, DockerUnavailableError, LifecycleError) as exc:
+                st.error(str(exc))
+
+    with tab_search:
+        q = st.text_input("Search chunks")
+        if st.button("Search") and q.strip():
+            try:
+                with st.spinner("Starting stack if needed…"):
+                    svc.start(IC_PAPERS_STACK, wait_bolt=True)
+                hits = search_chunks(q.strip())
+                st.json(hits)
+            except Exception as exc:  # noqa: BLE001
+                st.error(str(exc))
+
+    with tab_embed:
+        if st.button("Embed pending chunks (OpenAI)"):
+            try:
+                svc.start(IC_PAPERS_STACK, wait_bolt=True)
+                st.json(embed_pending())
+            except Exception as exc:  # noqa: BLE001
+                st.error(str(exc))
+
+
 def page_settings() -> None:
     st.title("Settings")
     st.markdown(
@@ -786,6 +855,44 @@ Bolt-URI, Neo4j-bruger/password eller Desktop.
             st.error(probe.message)
         else:
             st.warning(probe.message)
+
+    st.divider()
+    st.subheader("ic-papers (embeddings & Mathpix)")
+    ic = load_ic_settings()
+    st.caption(
+        "OpenAI embeddings and Mathpix PDF conversion. Stored in project `.env` (gitignored)."
+    )
+    with st.form("ic_papers_settings"):
+        openai = st.text_input(
+            "OPENAI_API_KEY",
+            value="",
+            type="password",
+            placeholder="(unchanged if empty)" if ic.openai_configured else "required for embeddings",
+        )
+        model = st.text_input("OPENAI_EMBEDDING_MODEL", value=ic.embedding_model)
+        dim = st.number_input(
+            "OPENAI_EMBEDDING_DIMENSIONS",
+            min_value=256,
+            max_value=3072,
+            value=ic.embedding_dimensions,
+        )
+        mx_id = st.text_input("MATHPIX_APP_ID", value="", placeholder="unchanged if empty")
+        mx_key = st.text_input("MATHPIX_APP_KEY", value="", type="password", placeholder="unchanged if empty")
+        if st.form_submit_button("Save ic-papers keys", type="primary"):
+            updates: dict[str, str] = {
+                "OPENAI_EMBEDDING_MODEL": model.strip(),
+                "OPENAI_EMBEDDING_DIMENSIONS": str(int(dim)),
+            }
+            if openai.strip():
+                updates["OPENAI_API_KEY"] = openai.strip()
+            if mx_id.strip():
+                updates["MATHPIX_APP_ID"] = mx_id.strip()
+            if mx_key.strip():
+                updates["MATHPIX_APP_KEY"] = mx_key.strip()
+            upsert_env_values(updates)
+            audit("settings.ic_papers.save", result="ok", detail={"keys": list(updates.keys())})
+            st.success("Saved to .env")
+            st.rerun()
 
 
 def page_aura() -> None:
@@ -958,6 +1065,7 @@ def main() -> None:
                 "Import .dump",
                 "Aura sync",
                 "Settings",
+                "ic-papers library",
                 "MCP on demand",
                 "Backups",
                 "Logs & audit",
@@ -980,6 +1088,8 @@ def main() -> None:
         page_aura()
     elif page == "Settings":
         page_settings()
+    elif page == "ic-papers library":
+        page_ic_papers()
     elif page == "MCP on demand":
         page_mcp()
     elif page == "Backups":

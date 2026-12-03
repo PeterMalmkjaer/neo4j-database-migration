@@ -33,6 +33,7 @@ data/runtime/
 data/stacks/
 dumps/
 backups/
+library/
 *.dump
 *.log
 

@@ -22,6 +22,9 @@ from neo4j_control.config import Settings, ensure_runtime_dirs, get_settings
 from neo4j_control.logging_setup import get_logger
 from neo4j_control.ondemand.leases import GatewayLease, remove_lease, write_lease
 from neo4j_control.ondemand.lifecycle import ensure_running, status_snapshot, stop_stack
+from neo4j_control.ic_papers.constants import IC_PAPERS_STACK, WRITE_MUTATION_TOOLS
+from neo4j_control.ic_papers.handlers import handle_tool, is_ic_local_tool
+from neo4j_control.ic_papers.mcp_tools import IC_EXTRA_TOOLS
 from neo4j_control.ondemand.stacks import NEO4J_MCP_BINARY, WRITE_TOOL
 from neo4j_control.services.backup import BackupError, create_offline_backup
 from neo4j_control.services.docker_neo4j import Neo4jDockerService, read_stack_password
@@ -98,6 +101,8 @@ class GatewayApp:
 
     def advertised_tools(self) -> list[types.Tool]:
         tools = [t for t in _BASE_TOOLS if t.name != WRITE_TOOL or not self.read_only]
+        if self.stack == IC_PAPERS_STACK:
+            tools.extend(IC_EXTRA_TOOLS)
         return tools
 
     def _child_env(self, bolt_uri: str) -> dict[str, str]:
@@ -244,7 +249,10 @@ class GatewayApp:
         arguments: dict[str, Any] | None,
         ctx: ServerRequestContext[Any, Any],
     ) -> types.CallToolResult:
-        if self.read_only and name == WRITE_TOOL:
+        if is_ic_local_tool(name):
+            return await self._handle_ic_tool(name, arguments, ctx)
+
+        if self.read_only and (name == WRITE_TOOL or name in WRITE_MUTATION_TOOLS):
             audit(
                 "ondemand.call",
                 instance=self.stack,
@@ -264,7 +272,7 @@ class GatewayApp:
 
         started = time.monotonic()
         try:
-            if name == WRITE_TOOL and not self.read_only:
+            if name in WRITE_MUTATION_TOOLS and not self.read_only:
                 await self._ensure_pre_write_backup(ctx)
             await self.ensure_child(ctx, trigger=name)
             assert self._child_session is not None
@@ -290,6 +298,51 @@ class GatewayApp:
             settings=self.settings,
         )
         return result
+
+    async def _handle_ic_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None,
+        ctx: ServerRequestContext[Any, Any],
+    ) -> types.CallToolResult:
+        read_only_tools = {"search_chunks", "get_paper"}
+        if name not in read_only_tools:
+            if self.read_only:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text="Write tools disabled (read-only).")],
+                    is_error=True,
+                )
+            await self._ensure_pre_write_backup(ctx)
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(
+            None,
+            lambda: ensure_running(self.stack, settings=self.settings, trigger=name),
+        )
+        try:
+            text = await loop.run_in_executor(
+                None,
+                lambda: handle_tool(name, arguments, stack=self.stack),
+            )
+            audit(
+                "ondemand.call",
+                instance=self.stack,
+                result="ok",
+                detail={"tool": name, "ic_papers": True},
+                settings=self.settings,
+            )
+            return types.CallToolResult(content=[types.TextContent(type="text", text=text)])
+        except Exception as exc:  # noqa: BLE001
+            audit(
+                "ondemand.call",
+                instance=self.stack,
+                result="error",
+                detail={"tool": name, "message": str(exc)[:300]},
+                settings=self.settings,
+            )
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=str(exc))],
+                is_error=True,
+            )
 
     async def idle_loop(self) -> None:
         while not self._closing:

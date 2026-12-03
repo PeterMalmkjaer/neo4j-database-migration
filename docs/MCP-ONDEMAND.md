@@ -6,7 +6,7 @@ Claude talks to a **stdio gateway** (`neo4j-ondemand`), not directly to `neo4j-m
 
 1. Claude launches `neo4j-ondemand --stack <name> [--read-only] --idle-minutes 15` (no secrets in config). Write mode is controlled per stack in `data/stacks/<name>/stack.control.json` (Streamlit **Docker lifecycle**).
 2. The gateway advertises the same tools as official `neo4j-mcp`, plus `stack-status`.
-3. On the **first write-cypher** in a gateway session (when write is enabled), the gateway takes an **offline backup** to `backups/<stack>/<timestamp>.dump` (stop → `neo4j-admin database dump` → restart). The write waits until backup completes. SHA-256 and `backup.create` audit entries are recorded.
+3. On the **first write** in a gateway session (when write is enabled) — `write-cypher` or ic-papers ingest/note tools — the gateway takes an **offline backup** to `backups/<stack>/<timestamp>.dump` (stop → `neo4j-admin database dump` → restart). The write waits until backup completes. SHA-256 and `backup.create` audit entries are recorded.
 4. On the **first** tool call (except `stack-status`), the gateway:
    - runs `docker compose up -d` for that stack;
    - waits for Bolt;
@@ -26,6 +26,9 @@ Stacks (read-only default):
 | `om-papers` | om-papers | 7707 |
 | `nordicaccointing` | nordicaccointing | 7717 |
 | `videnregnskaber` | videnregnskaber | 7697 |
+| `ic-papers` | ic-papers (write + ingest tools) | 7727 |
+
+Stack **`ic-papers`** adds MCP tools `ingest_mmd`, `ingest_pdf`, `add_note`, `search_chunks`, `get_paper`. See [IC-PAPERS.md](IC-PAPERS.md).
 
 The old custom `nordisk-accounting` Python server is replaced by the gateway on stack `nordicaccointing` (official `neo4j-mcp` tools only).
 
