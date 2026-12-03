@@ -6,7 +6,7 @@ Local **Streamlit + Python** app to create, start, stop, and delete isolated **N
 
 > **Note:** An earlier Next.js / Origin slice on branch `cursor/neo4j-control-phase0-1-84bb` is **superseded**. This Streamlit app is the primary UI.
 
-Phase 0–1 covers local Docker lifecycle, **per-stack Neo4j version selection**, **`.dump`-to-Docker import with Bolt verification**, logging/audit, and MCP placeholders.
+Phase 0–1 covers local Docker lifecycle, **per-stack Neo4j version selection**, **`.dump`-to-Docker import with Bolt verification**, logging/audit, and **MCP on demand** (`neo4j-ondemand` gateway for Claude).
 **Overview** lists Aura (cloud, if API keys in `.env`), Neo4j Desktop locals, and Docker (running + startable).
 
 ---
@@ -138,13 +138,14 @@ Copy `.env.example` → `.env`. Important keys:
 3. Choose the matching Neo4j Community image tag. Tiny dumps (`< 20 KB`, typically empty databases) trigger a warning and require explicit confirmation; overwriting an existing stack requires typed confirmation.
 4. Each import creates an isolated Docker Compose stack (own folder, volumes, bridge network, and Bolt/HTTP ports), loads the archive into its `neo4j` database, verifies Bolt node/relationship counts, and stops the container by default (on-demand).
 
-See [docs/SECURITY.md](docs/SECURITY.md) and [docs/OPS-LOCAL.md](docs/OPS-LOCAL.md).
+See [docs/SECURITY.md](docs/SECURITY.md), [docs/OPS-LOCAL.md](docs/OPS-LOCAL.md), and [docs/MCP-ONDEMAND.md](docs/MCP-ONDEMAND.md).
 
 ## Running tests
 
 ```bash
 source .venv/bin/activate
 python -m unittest discover -s tests -v
+# optional: python -m pytest tests -q
 ```
 
 ---

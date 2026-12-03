@@ -232,7 +232,9 @@ class Neo4jDockerService:
             f"NEO4J_AUTH=neo4j/{password}\n"
             f"NEO4J_ACCEPT_LICENSE_AGREEMENT={license_flag}\n"
         )
-        (stack / ".env").write_text(env_body, encoding="utf-8")
+        env_path = stack / ".env"
+        env_path.write_text(env_body, encoding="utf-8")
+        os.chmod(env_path, 0o600)
         (stack / ".gitignore").write_text(".env\n", encoding="utf-8")
 
         inst = Neo4jInstance(

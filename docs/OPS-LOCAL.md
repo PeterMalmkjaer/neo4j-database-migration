@@ -91,12 +91,16 @@ Verified Docker Hub community tags (`amd64` + `arm64`):
 - `neo4j:5.26.0-community`
 - `neo4j:5.24.2-community` (note: `5.24.0` is not published on Docker Hub; `5.24.2-community` matches Desktop 5.24.0's `block-block-1.1` store format)
 
+## MCP on demand
+
+Claude uses `neo4j-ondemand` (stdio gateway) — see [MCP-ONDEMAND.md](MCP-ONDEMAND.md). Stacks start on first tool call and stop after idle timeout. Use Streamlit **MCP on demand** for status and the Claude Desktop config snippet.
+
 ## Logs
 
 | File | Purpose |
 |------|---------|
 | `logs/app.log` | Structured app log (rotating) |
-| `logs/audit.log` | Append-only JSON Lines audit trail |
+| `logs/audit.log` | Append-only JSON Lines audit trail (`ondemand.*` actions) |
 
 ## CLI smoke (optional)
 

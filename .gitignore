@@ -29,6 +29,7 @@ htmlcov/
 logs/
 data/instances.json
 data/instances.json.tmp
+data/runtime/
 data/stacks/
 dumps/
 *.dump

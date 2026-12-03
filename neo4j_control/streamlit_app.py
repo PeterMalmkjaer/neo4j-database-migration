@@ -72,7 +72,7 @@ except ModuleNotFoundError as exc:
 settings = ensure_runtime_dirs(get_settings())
 logger = setup_logging(settings)
 svc = Neo4jDockerService(settings)
-mcp = McpActivator()
+mcp = McpActivator(settings)
 
 
 def get_aura_client() -> AuraClient:
@@ -785,31 +785,35 @@ def page_aura() -> None:
 
 
 def page_mcp() -> None:
-    st.title("MCP activate")
-    st.caption("Phase 4 placeholder — MCP runs on the host, outside Docker.")
-    instances = svc.registry.list()
-    names = [i.name for i in instances]
-    choice = st.selectbox("Target local instance", options=["—"] + names)
-    bolt = None
-    if choice != "—":
-        inst = svc.registry.get(choice)
-        bolt = inst.bolt_uri if inst else None
-        st.code(bolt or "", language=None)
+    st.title("MCP on demand")
+    st.caption(
+        "Claude starts `neo4j-ondemand` per stack (stdio). The database boots on the first "
+        "tool call, then stops after 15 minutes idle. Passwords stay in stack `.env` only."
+    )
+    views = mcp.all_views()
+    if not views:
+        st.info("No stacks under `data/stacks/`. Create one on **Docker lifecycle** first.")
+        return
 
-    status = mcp.status(bolt)
-    st.write(status.message)
+    rows = [
+        {
+            "stack": v.stack,
+            "docker": v.docker_status,
+            "bolt": v.bolt_uri,
+            "gateway_pids": ", ".join(str(p) for p in v.gateway_pids) or "—",
+            "last_start": v.last_start or "—",
+            "last_stop": v.last_stop or "—",
+        }
+        for v in views
+    ]
+    st.dataframe(rows, use_container_width=True, hide_index=True)
 
-    c1, c2 = st.columns(2)
-    with c1:
-        if st.button("Activate MCP (stub)", disabled=not bolt, type="primary"):
-            result = mcp.activate(bolt or "")
-            audit("mcp.activate", instance=choice if choice != "—" else None, result="stub")
-            st.info(result.message)
-    with c2:
-        if st.button("Deactivate MCP (stub)"):
-            result = mcp.deactivate()
-            audit("mcp.deactivate", result="stub")
-            st.info(result.message)
+    st.markdown("#### Claude Desktop snippet (no secrets)")
+    st.code(mcp.claude_desktop_block(), language="json")
+    st.caption(
+        "Replace the old `neo4j-mcp` entries, restart Claude Desktop, and run tools only "
+        "when you need a database."
+    )
 
 
 def page_logs() -> None:
@@ -841,7 +845,7 @@ def main() -> None:
                 "Import .dump",
                 "Aura sync",
                 "Settings",
-                "MCP activate",
+                "MCP on demand",
                 "Logs & audit",
             ],
             label_visibility="collapsed",
@@ -862,7 +866,7 @@ def main() -> None:
         page_aura()
     elif page == "Settings":
         page_settings()
-    elif page == "MCP activate":
+    elif page == "MCP on demand":
         page_mcp()
     else:
         page_logs()
